@@ -1,7 +1,3 @@
-/* =========================================================
-   PUCOP Tools — app.js
-   Sections: 1 Config · 2 Utils · 3 Router · 4 Cover · 5 CGPA · 6 Admin · 7 Init
-   ========================================================= */
 (function () {
   'use strict';
 
@@ -16,6 +12,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+  const todayISO = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
 
   async function rest(table, method, body, query) {
     let url = `${SUPABASE_URL}/rest/v1/${table}?apikey=${encodeURIComponent(SUPABASE_KEY)}${query ? '&' + query : ''}`;
@@ -37,11 +34,65 @@
   function showTool(tool) {
     if (!TOOLS.includes(tool)) tool = 'cover';
     TOOLS.forEach((t) => { $('tool-' + t).hidden = t !== tool; });
-    document.querySelectorAll('.side-item').forEach((li) => { li.classList.toggle('active', li.dataset.tool === tool); li.setAttribute('aria-selected', li.dataset.tool === tool); });
-    const nm = tool === 'cgpa' ? 'CGPA calculator' : 'Cover page'; document.title = nm + ' | PUCOP Tools'; $('topTitle').textContent = nm; document.body.classList.remove('nav-open', 'side-open');
+    document.querySelectorAll('.tool-tabs .tab').forEach((a) => { a.classList.toggle('active', a.dataset.tool === tool); a.setAttribute('aria-selected', a.dataset.tool === tool); });
+    document.body.classList.toggle('on-cgpa', tool === 'cgpa');
+    const titles = { cover: 'PU Cover Page Maker — PUCOP | Presidency University Assignment Covers', cgpa: 'PU CGPA Calculator — PUCOP | Presidency University GPA Tool' };
+    document.title = titles[tool] || titles.cover;
     $('mobileBar').hidden = tool !== 'cover'; layoutMotion();
-    if (tool === 'cover') fitPreview();
+    if (tool === 'cover') { fitPreview(); syncStepUI(); }
   }
+
+  /* ---------- 3b. Step wizard (cover maker) ---------- */
+  let step = 1;
+  const STEP_COUNT = 3;
+  const NEXT_LABEL = { 1: 'Details', 2: 'Print' };
+  function syncStepUI() {
+    const p = document.querySelector(`.step-panel[data-step="${step}"]`);
+    if (!p) return;
+    $('panelTitle').textContent = p.dataset.title;
+    $('panelSub').textContent = p.dataset.sub;
+    $('panelCount').textContent = step + ' of ' + STEP_COUNT;
+    $('panelIcon').innerHTML = `<i class="fas ${p.dataset.ico}"></i>`;
+    document.querySelectorAll('.step-panel').forEach((sp) => sp.classList.toggle('active', sp === p));
+    document.querySelectorAll('.rail-item').forEach((b) => b.classList.toggle('active', +b.dataset.stepGoto === step));
+    $('stepBack').hidden = step === 1;
+    $('stepNext').innerHTML = step < STEP_COUNT ? `Next: ${NEXT_LABEL[step]}<i class="fas fa-arrow-right"></i>` : '<i class="fas fa-print"></i>Print cover page';
+  }
+  function showStep(n, opts = {}) {
+    step = Math.min(STEP_COUNT, Math.max(1, n));
+    syncStepUI();
+    try { localStorage.setItem('pucop-step', String(step)); } catch (e) { /* storage may be blocked */ }
+    const vp = $('stepViewport'); if (vp) vp.scrollTop = 0;
+    if (window.innerWidth <= 1024) window.scrollTo({ top: 0 });
+    if (step >= 2) fitPreview();
+    if (opts.focus && step === 2 && window.innerWidth > 1024) focusFirstEmpty();
+  }
+  // Put the cursor in the first still-empty required field when entering Details.
+  function focusFirstEmpty() {
+    const g = $('isGroupReport').checked;
+    const ids = ['courseTitle', 'courseCode', 'teacherName'].concat(g ? ['groupMembers'] : ['studentName', 'studentID', 'section']);
+    const el = ids.map((i) => $(i)).find((e) => !e.value.trim() && e.offsetParent !== null);
+    if (el) el.focus();
+  }
+  // Enter jumps to the next field, or to the next step from the last one.
+  function initEnterNav() {
+    $('stepViewport').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey) return;
+      const t = e.target;
+      if (!t.matches('input[type=text],input[type=date]') || t.classList.contains('ghost-field')) return;
+      e.preventDefault();
+      const panel = document.querySelector('.step-panel.active');
+      if (!panel) return;
+      const fields = [...panel.querySelectorAll('input[type=text],input[type=date],select')]
+        .filter((el) => !el.classList.contains('ghost-field') && el.offsetParent !== null);
+      const i = fields.indexOf(t);
+      if (i >= 0 && i < fields.length - 1) fields[i + 1].focus();
+      else $('stepNext').click();
+    });
+  }
+  function syncDocType() { document.querySelectorAll('[data-dtype]').forEach((b) => b.classList.toggle('active', b.dataset.dtype === $('reportType').value)); }
+  function syncBorderSwatches() { document.querySelectorAll('[data-border]').forEach((b) => b.classList.toggle('active', b.dataset.border === $('borderSelect').value)); }
+
   function route() {
     const h = location.hash.replace('#', '');
     if (h === 'admin') return openAdmin();
@@ -55,26 +106,31 @@
   }
   function initNav() {
     window.addEventListener('hashchange', route);
-    const sb = $('sidebar'); let st;
-    const openSide = () => { clearTimeout(st); if (innerWidth > 1000) document.body.classList.add('side-open'); };
-    const shutSide = () => { clearTimeout(st); st = setTimeout(() => document.body.classList.remove('side-open'), 220); };
-    sb.addEventListener('mouseenter', openSide); sb.addEventListener('mouseleave', shutSide);
-    sb.addEventListener('focusin', openSide); sb.addEventListener('focusout', (e) => { if (!sb.contains(e.relatedTarget)) shutSide(); });
-    on('menuBtn', 'click', () => document.body.classList.add('nav-open'));
-    on('sideScrim', 'click', () => document.body.classList.remove('nav-open'));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
     if (window.ResizeObserver) new ResizeObserver(() => fitPreview()).observe($('previewStage'));
-    $('headerNav').addEventListener('keydown', (e) => {
-      const i = TOOLS.indexOf(location.hash.replace('#', '')) < 0 ? 0 : TOOLS.indexOf(location.hash.replace('#', ''));
-      const d = (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : (e.key === 'ArrowUp' || e.key === 'ArrowLeft') ? -1 : 0; if (!d) return; e.preventDefault();
-      const n = (i + d + TOOLS.length) % TOOLS.length; location.hash = TOOLS[n]; document.querySelector(`.side-item[data-tool="${TOOLS[n]}"]`).focus();
-    });
+    document.querySelectorAll('.rail-item').forEach((b) => b.addEventListener('click', () => showStep(+b.dataset.stepGoto, { focus: true })));
+    on('stepBack', 'click', () => showStep(step - 1));
+    on('stepNext', 'click', () => { if (step < STEP_COUNT) showStep(step + 1, { focus: true }); else printCover(); });
     document.querySelectorAll('[data-pane-btn]').forEach((b) => b.addEventListener('click', () => setPane(b.dataset.paneBtn)));
   }
   let ft;
-  function flash(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(ft); ft = setTimeout(() => t.classList.remove('show'), 2600); }
+  function flash(msg, action) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(ft);
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'toast-act'; b.textContent = action.label;
+      b.addEventListener('click', () => { t.classList.remove('show'); action.fn(); });
+      t.appendChild(b);
+      ft = setTimeout(() => t.classList.remove('show'), 6000);
+    } else {
+      ft = setTimeout(() => t.classList.remove('show'), 3200);
+    }
+  }
   const DRAFT = 'pucop-draft';
   const FIELDS = '.form-container input, .form-container select, .form-container textarea';
+  let lastSnap = null;
   function saveDraft() {
     try {
       const d = {};
@@ -88,7 +144,7 @@
       const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); if (!d) return;
       Object.entries(d).forEach(([id, v]) => { const el = id[0] === '_' ? null : $(id); if (!el) return; if (el.type === 'checkbox') el.checked = v; else el.value = v; });
       if (d._border) setBorder(d._border);
-      $('individualSection').hidden = $('isGroupReport').checked; $('groupSection').hidden = !$('isGroupReport').checked;
+      toggleGroup();
     } catch (e) { /* ignore */ }
   }
 
@@ -147,23 +203,85 @@
       `<tr>${i ? '' : `<th rowspan="${rows.length}">${th}</th>`}<td class="lab">${esc(l)}</td><td class="val"${f ? ` style="font-size:${f}pt"` : ''}>${esc(v)}</td></tr>`).join('')).join('');
   }
 
+  // Template 3 ("PU Format"): official PU assignment title page (Times New Roman).
+  function tpRows(rows) {
+    return rows.map(([l, v]) => `<div class="tp-row"><span class="tp-lbl">${esc(l)}</span><span class="tp-sep">:</span><span class="tp-val">${esc(v)}</span></div>`).join('');
+  }
+  // Numeric DD/MM/YYYY, matching the official sample (e.g., 09/12/2026).
+  function fmtTitleDate() {
+    const d = $('submissionDate').value;
+    let date = new Date();
+    if (d) { const [y, m, day] = d.split('-').map(Number); date = new Date(y, m - 1, day); }
+    const p = (n) => String(n).padStart(2, '0');
+    return p(date.getDate()) + '/' + p(date.getMonth() + 1) + '/' + date.getFullYear();
+  }
+  function renderTitle() {
+    const dept = pick('department', 'Department of Computer Science & Engineering');
+    const num = $('reportNumber').value.trim(), repTitle = $('reportTitle').value.trim();
+    const typeLine = $('reportType').value + (num ? ' - ' + num : '');
+    // Title sits on its own line, above the report type line.
+    $('tpTitle').textContent = repTitle || typeLine;
+    $('tpType').textContent = typeLine;
+    $('tpType').hidden = !repTitle;
+    $('tpSheet').classList.toggle('has-type', !!repTitle);
+    $('tpCourseName').textContent = val('courseTitle', 'Calculus I');
+    $('tpCourseCode').textContent = val('courseCode', 'MAT123');
+    $('tpToRows').innerHTML = tpRows([
+      ['Name', val('teacherName', 'Nafia Mollik')],
+      ['Designation', pick('designation', 'Lecturer')],
+      ['Department', pick('teacherDept', dept)]
+    ]);
+    let by;
+    if ($('isGroupReport').checked) {
+      const m = parseMembers();
+      by = m.length
+        ? m.map((x) => [['Name', x.name || '\u2014'], ['Student ID', x.id || '\u2014'], ['Section', x.section || '\u2014']]).flat()
+        : [['Name', '\u2014'], ['Student ID', '\u2014'], ['Section', '\u2014']];
+    } else {
+      by = [['Name', val('studentName', 'MHB')], ['Student ID', val('studentID', '252***038')]];
+      if ($('batch').value.trim()) by.push(['Batch', $('batch').value.trim()]);
+      by.push(['Section', val('section', '03')]);
+    }
+    by.push(['Department', dept]);
+    $('tpByRows').innerHTML = tpRows(by);
+    // Long group lists shrink spacing so the fixed A4 sheet never clips.
+    $('tpSheet').classList.toggle('tight', by.length >= 8 && by.length < 13);
+    $('tpSheet').classList.toggle('xtight', by.length >= 13);
+    $('tpDate').textContent = fmtTitleDate();
+    $('tpDeptName').textContent = dept.replace(/^department\s+of\s+/i, '');
+  }
+
   function setTemplate(t) {
-    const frame = t === 'frame';
-    $('coverPage').hidden = frame; $('borderField').hidden = frame; $('tplSheet').hidden = !frame;
+    const frame = t === 'frame', title = t === 'title';
+    $('coverPage').hidden = frame || title;
+    $('tplSheet').hidden = !frame; $('tpSheet').hidden = !title;
+    const bw = $('borderWrap'); if (bw) bw.hidden = frame || title; // border is Classic-only
     document.querySelectorAll('[data-tpl]').forEach((b) => b.classList.toggle('active', b.dataset.tpl === t));
     try { localStorage.setItem('pucop-tpl', t); } catch (e) { /* storage may be blocked */ }
     fitPreview(); layoutMotion();
   }
 
-  // Scale the fixed-size A4 sheet down to fit narrow screens.
+  // Scale the fixed-size A4 sheet: fit-width / fit-page, with manual zoom on top.
+  let fitScale = 1, zoomAdj = 1, zoomMode = 'width';
   function fitPreview() {
     const stage = $('previewStage'), sc = $('sheetScaler');
     if (!stage || !stage.clientWidth) return;
-    const s = Math.min(1, stage.clientWidth / sc.offsetWidth);
+    const w = Math.min(1, stage.clientWidth / sc.offsetWidth);
+    const h = Math.min(1, (window.innerHeight - 200) / sc.offsetHeight);
+    fitScale = zoomMode === 'page' ? Math.min(w, h) : w;
+    applyScale();
+  }
+  function applyScale() {
+    const stage = $('previewStage'), sc = $('sheetScaler');
+    if (!stage || !stage.clientWidth) return;
+    const s = Math.max(.2, fitScale * zoomAdj);
     sc.style.transform = `scale(${s})`;
     sc.style.marginLeft = Math.max(0, (stage.clientWidth - sc.offsetWidth * s) / 2) + 'px';
     stage.style.height = sc.offsetHeight * s + 'px';
+    const pct = $('zoomPct'); if (pct) pct.textContent = Math.round(s * 100) + '%';
   }
+  function nudgeZoom(d) { zoomAdj = Math.min(2.5, Math.max(.4, zoomAdj + d)); applyScale(); }
+  function resetZoom(mode) { zoomMode = mode; zoomAdj = 1; fitPreview(); }
 
   function parseMembers() {
     return $('groupMembers').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -174,11 +292,13 @@
 
   let hlOn = false;
   function updateCover() {
-    const els = [...document.querySelectorAll('#coverPage [id], #tplSheet [id]')].filter((e) => e.id !== 'tBody');
+    const els = [...document.querySelectorAll('#coverPage [id], #tplSheet [id], #tpSheet [id]')].filter((e) => e.id !== 'tBody' && e.id !== 'tpToRows' && e.id !== 'tpByRows');
     const before = els.map((e) => e.textContent);
     renderCover();
     if (hlOn) els.forEach((e, i) => { if (e.textContent !== before[i]) { e.classList.remove('hl'); void e.offsetWidth; e.classList.add('hl'); } });
     updateProgress();
+    const hasData = ['reportNumber', 'reportTitle', 'courseTitle', 'courseCode', 'teacherName', 'studentName', 'studentID', 'section', 'batch', 'groupMembers'].some((id) => $(id).value.trim());
+    $('samplePill').hidden = hasData;
   }
   function updateProgress() {
     const g = $('isGroupReport').checked;
@@ -190,15 +310,25 @@
     $('progText').textContent = ok ? 'Ready to print' : done + ' of ' + total + ' required';
     $('progText').classList.toggle('ok', ok);
     $('tabCoverMeta').textContent = done ? (ok ? 'Ready' : done + '/' + total) : ''; $('tabCoverMeta').classList.toggle('ok', ok);
-    ['printBtn', 'printBtn2'].forEach((i) => $(i).classList.toggle('ready', ok));
+    ['printBtn', 'printBtn2', 'printBtnStep'].forEach((i) => { if ($(i)) $(i).classList.toggle('ready', ok); });
+    const nx = $('stepNext'); if (nx) nx.classList.toggle('ready', ok);
+    // Per-step check badges on the rail: Design always done, Details/Print done when ready
+    [true, ok, ok].forEach((d, i) => {
+      const b = document.querySelector(`.rail-item[data-step-goto="${i + 1}"]`);
+      if (b) b.classList.toggle('done', !!d);
+    });
+    const card = $('readinessCard');
+    if (card) {
+      card.classList.toggle('ok', ok);
+      $('readinessTitle').textContent = ok ? 'Everything looks good' : 'Fill the required fields to finish';
+      $('readinessSub').textContent = ok ? 'Your cover is ready \u2014 hit print and submit.' : done + ' of ' + total + ' required fields filled. Progress updates as you type.';
+    }
   }
   function layoutMotion() {
     document.querySelectorAll('.seg').forEach((s) => {
       const a = s.querySelector('.active'); if (!a || !a.offsetWidth) return;
       s.style.setProperty('--x', a.offsetLeft + 'px'); s.style.setProperty('--w', a.offsetWidth + 'px');
     });
-    const n = document.querySelector('.side-item.active'), nav = $('headerNav') || document.querySelector('.header-nav');
-    if (n && nav) { nav.style.setProperty('--iy', (n.offsetTop - 8) + 'px'); nav.style.setProperty('--ih', n.offsetHeight + 'px'); }
   }
   let tw;
   function tween(el, to) {
@@ -232,6 +362,7 @@
 
     $('pDate').textContent = fmtDate();
     renderFrame();
+    renderTitle();
   }
 
   function validateCover() {
@@ -248,7 +379,7 @@
     if ($('isGroupReport').checked) { if (!parseMembers().length) flag($('groupMembers'), 'Add at least one team member'); }
     else { need('studentName', 'Add your name'); need('studentID', 'Add your student ID'); need('section', 'Add your section'); }
     if (count) {
-      const d = first.closest('details'); if (d) d.open = true;
+      const p = first.closest('.step-panel'); if (p) showStep(+p.dataset.step);
       setPane('edit'); first.scrollIntoView({ block: 'center', behavior: 'smooth' }); first.focus({ preventScroll: true });
       flash(count + (count > 1 ? ' fields need' : ' field needs') + ' your attention');
     }
@@ -270,37 +401,74 @@
 
   function setBorder(cls) {
     $('coverPage').classList.remove(...BORDERS); $('coverPage').classList.add(cls); $('borderSelect').value = cls;
+    syncBorderSwatches();
   }
 
   function resetCover() {
-    document.querySelectorAll('#tool-cover input[type=text], #tool-cover textarea, #tool-cover input[type=date]').forEach((el) => { el.value = ''; });
+    try { lastSnap = { d: JSON.parse(localStorage.getItem(DRAFT) || 'null'), tpl: document.querySelector('[data-tpl].active')?.dataset.tpl || null, step: step }; } catch (e) { lastSnap = null; }
+    document.querySelectorAll('#tool-cover input[type=text], #tool-cover textarea').forEach((el) => { el.value = ''; });
     document.querySelectorAll('#tool-cover select').forEach((s) => { s.selectedIndex = 0; });
     $('isGroupReport').checked = false; toggleGroup();
+    $('submissionDate').value = todayISO();
     document.querySelectorAll('#tool-cover .invalid').forEach((el) => el.classList.remove('invalid'));
     setBorder('border-solid-black'); try { localStorage.removeItem(DRAFT); } catch (e) { /* ignore */ }
     document.querySelectorAll('#tool-cover .err').forEach((e) => e.remove()); updateCover();
+    syncDocType(); syncBorderSwatches(); showStep(1);
+    flash('All fields cleared', { label: 'Undo', fn: undoReset });
+  }
+  function undoReset() {
+    if (!lastSnap) return;
+    try { if (lastSnap.d) { localStorage.setItem(DRAFT, JSON.stringify(lastSnap.d)); loadDraft(); } } catch (e) { /* ignore */ }
+    if (lastSnap.tpl) setTemplate(lastSnap.tpl);
+    if (!$('submissionDate').value) $('submissionDate').value = todayISO();
+    updateCover(); syncDocType(); syncBorderSwatches();
+    showStep(lastSnap.step || 2, { focus: true });
+    lastSnap = null;
   }
 
   function toggleGroup() {
     const g = $('isGroupReport').checked;
-    $('individualSection').hidden = g; $('groupSection').hidden = !g; updateCover();
+    $('individualSection').hidden = g; $('groupSection').hidden = !g;
+    const t = $('groupToggle');
+    t.classList.toggle('on', g); t.setAttribute('aria-pressed', String(g));
+    updateCover();
   }
 
   function initCover() {
+    initEnterNav();
     document.querySelectorAll(FIELDS).forEach((c) => {
       const h = () => { c.classList.remove('invalid'); const n = c.nextElementSibling; if (n && n.classList.contains('err')) n.remove(); updateCover(); saveDraft(); };
       c.addEventListener('input', h); c.addEventListener('change', h);
     });
     on('isGroupReport', 'change', toggleGroup);
-    on('printBtn', 'click', printCover); on('printBtn2', 'click', printCover);
-    on('resetBtn', 'click', () => { if (confirm('Clear every field?')) resetCover(); });
+    on('printBtn', 'click', printCover); on('printBtn2', 'click', printCover); on('printBtnStep', 'click', printCover);
+    on('resetBtn', 'click', resetCover);
+    on('submissionDate', 'click', () => { try { $('submissionDate').showPicker(); } catch (e) { /* older browser: native focus still works */ } });
     on('borderSelect', 'change', (e) => { setBorder(e.target.value); saveDraft(); });
     document.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => setTemplate(b.dataset.tpl)));
+    document.querySelectorAll('[data-dtype]').forEach((b) => b.addEventListener('click', () => { $('reportType').value = b.dataset.dtype; syncDocType(); updateCover(); saveDraft(); }));
+    document.querySelectorAll('[data-border]').forEach((b) => b.addEventListener('click', () => { setBorder(b.dataset.border); saveDraft(); }));
+    on('zoomIn', 'click', () => nudgeZoom(.1));
+    on('zoomOut', 'click', () => nudgeZoom(-.1));
+    on('zoomPct', 'click', () => { zoomAdj = 1; applyScale(); });
+    on('zoomPage', 'click', () => resetZoom('page'));
+    on('zoomWidth', 'click', () => resetZoom('width'));
     window.addEventListener('resize', () => { fitPreview(); layoutMotion(); });
-    loadDraft(); updateCover();
+    let restored = false;
+    try { restored = !!localStorage.getItem(DRAFT); } catch (e) { /* ignore */ }
+    loadDraft();
+    if (!$('submissionDate').value) $('submissionDate').value = todayISO();
+    updateCover();
+    syncDocType(); syncBorderSwatches();
     let saved = 'classic';
     try { saved = localStorage.getItem('pucop-tpl') || 'classic'; } catch (e) { /* ignore */ }
-    setTemplate(saved === 'frame' ? 'frame' : 'classic'); hlOn = true;
+    setTemplate(['classic', 'frame', 'title'].indexOf(saved) >= 0 ? saved : 'classic'); hlOn = true;
+    let savedStep = 1;
+    try { savedStep = parseInt(localStorage.getItem('pucop-step') || '1', 10) || 1; } catch (e) { /* ignore */ }
+    if (restored) {
+      showStep(savedStep);
+      if ($('samplePill').hidden) flash('Draft restored \u2014 continue where you left off');
+    } else showStep(1);
   }
 
   /* ---------- 5. CGPA calculator ---------- */
